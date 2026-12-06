@@ -32,7 +32,7 @@ from telegram.ext import (
 #   export BOT_TOKEN='...'   export CHART_API_KEY='...'
 TOKEN = os.getenv("BOT_TOKEN", "8763468036:AAFQXAe2XDC5hNrt6evZZIWxK5ZYVN19dXY")
 STB_API_ERROR = "❌ STB API ERROR"
-CHART_API_KEY = os.getenv("CHART_API_KEY", "API-BTU9-8JXZ-8NRB-K6CZ")
+CHART_API_KEY = os.getenv("CHART_API_KEY", "API-B5HU-YVNV-M2DC-7SWS")
 
 # --- ব্রোকার সেটিংস ---
 # নতুন ব্রোকার যোগ করতে এখানে একটা এন্ট্রি বাড়ালেই হবে (বাটন নিজে থেকে তৈরি হয়)।
