@@ -2,5 +2,3 @@ python-telegram-bot==21.6
 requests
 Pillow
 pytesseract
-matplotlib
-numpy
