@@ -1,1 +1,1 @@
-worker: python Nada_multi_broker.py
+worker: python Nada_multi_broker (2).py
