@@ -1907,7 +1907,7 @@ async def real_live_signal(update: Update, context: ContextTypes.DEFAULT_TYPE):
     pair_name = random.choice(real_pairs)
     wait_msg = await context.bot.send_message(
         chat_id=update.effective_chat.id,
-        text=f"📡 Fetching API data for `{pair_name}`...",
+        text=f"📡 Fetching API data & chart for `{pair_name}`...",
         parse_mode=constants.ParseMode.MARKDOWN
     )
 
@@ -1917,19 +1917,27 @@ async def real_live_signal(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if direction is None:
             await _no_signal(context, update.effective_chat.id, wait_msg, pair_name)
             return
+        chart_buf = await asyncio.to_thread(generate_chart_image, candles, pair_name, f"Signal: {direction}")
         entry_time = (bd_now() + timedelta(minutes=1)).strftime("%H:%M")
+        last_close = candles[-1].get("close", "N/A")
 
-        output = (
+        caption = (
             f"=== **REAL LIVE SIGNAL (API)** ===\n🏦 **Broker:** `{broker_name(context)}`\n\n"
             f"📊 **PAIR:** `{pair_name}`\n"
             f"⏰ **ENTRY:** `{entry_time}`\n"
             "⏱ **EXPIRY:** `1 Minute`\n"
             f"♻️ **DIRECTION:** `{direction}`\n"
+            f"💹 **Last Close:** `{last_close}`\n"
             f"📈 **MATCH:** `{confidence}`\n\n"
             "Dm : @shakwat33s"
         )
         await wait_msg.delete()
-        await context.bot.send_message(chat_id=update.effective_chat.id, text=output, parse_mode=constants.ParseMode.MARKDOWN)
+        await context.bot.send_photo(
+            chat_id=update.effective_chat.id,
+            photo=chart_buf,
+            caption=caption,
+            parse_mode=constants.ParseMode.MARKDOWN
+        )
     except Exception as e:
         await wait_msg.delete()
         await context.bot.send_message(chat_id=update.effective_chat.id, text=STB_API_ERROR, parse_mode=constants.ParseMode.MARKDOWN)
