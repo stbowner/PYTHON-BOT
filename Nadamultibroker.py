@@ -331,7 +331,7 @@ def get_pair_from_image(image_bytes):
             key = "otc" if (want_otc and "otc" in opts) else ("real" if "real" in opts else "otc")
             return bot_pair(opts[key])
         return None
-    return base + ("-OTC" if want_otc else "")
+    return None
 
 
 # --- পেয়ার ফরম্যাট নরমালাইজেশন ---
@@ -538,6 +538,9 @@ class PremiumBot(ExtBot):
             plain = dict(kwargs)
             if markup is not None:
                 plain["reply_markup"] = stripped
+            ph = plain.get("photo")
+            if hasattr(ph, "seek"):          # প্রথম চেষ্টায় পড়া শেষ হওয়া BytesIO আবার শুরু থেকে
+                ph.seek(0)
             return await method(*args, **plain)
 
     async def send_message(self, *args, **kwargs):
@@ -1922,8 +1925,11 @@ async def real_live_signal(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    real_pairs = ["EURJPY", "EURUSD", "USDJPY", "EURGBP", "AUDJPY"]
-    pair_name = random.choice(real_pairs)
+    try:
+        pair_name = random.choice(await api_pair_names(False, 10))
+    except Exception:
+        await context.bot.send_message(chat_id=update.effective_chat.id, text=STB_API_ERROR)
+        return
     wait_msg = await context.bot.send_message(
         chat_id=update.effective_chat.id,
         text=f"📡 Fetching API data & chart for `{pair_name}`...",
@@ -1954,16 +1960,27 @@ async def real_live_signal(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await wait_msg.delete()
         except Exception:
             pass
+        photo_bytes = chart_buf.getvalue()      # bytes দিলে পুনরায় পাঠানোতেও ছবি খালি হয় না
         try:
             await context.bot.send_photo(
                 chat_id=update.effective_chat.id,
-                photo=chart_buf,
+                photo=photo_bytes,
                 caption=caption,
                 parse_mode=constants.ParseMode.MARKDOWN
             )
         except Exception:
-            logging.exception("MARKET LIVE: ছবি পাঠানো ব্যর্থ — টেক্সটে পাঠানো হচ্ছে")
-            await context.bot.send_message(chat_id=update.effective_chat.id, text=caption, parse_mode=constants.ParseMode.MARKDOWN)
+            logging.exception("MARKET LIVE: ছবি পাঠানো ব্যর্থ — সাধারণ ক্যাপশনে আবার চেষ্টা")
+            try:
+                plain_caption = caption.replace("**", "").replace("`", "")
+                await context.bot.send_photo(
+                    chat_id=update.effective_chat.id,
+                    photo=photo_bytes,
+                    caption=plain_caption,
+                    read_timeout=60, write_timeout=60,
+                )
+            except Exception:
+                logging.exception("MARKET LIVE: ছবি দ্বিতীয়বারও ব্যর্থ — টেক্সটে পাঠানো হচ্ছে")
+                await context.bot.send_message(chat_id=update.effective_chat.id, text=caption, parse_mode=constants.ParseMode.MARKDOWN)
     except Exception:
         logging.exception("MARKET LIVE signal error")
         try:
@@ -1978,8 +1995,11 @@ async def otc_live_signal(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
 
-    otc_pairs = ["EURUSD-OTC", "USDBDT-OTC", "USDMXN-OTC", "USDCOP-OTC", "USDDZD-OTC"]
-    pair_name = random.choice(otc_pairs)
+    try:
+        pair_name = random.choice(await api_pair_names(True, 10))
+    except Exception:
+        await context.bot.send_message(chat_id=update.effective_chat.id, text=STB_API_ERROR)
+        return
     wait_msg = await context.bot.send_message(
         chat_id=update.effective_chat.id,
         text=f"📡 Fetching OTC API data & chart for `{pair_name}`...",
@@ -2150,12 +2170,13 @@ async def get_days_count(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     p_msg = await update.message.reply_text(f"🌀 Fetching API data for {mode.upper()} Signals...")
 
-    if mode == "real":
-        pairs = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "EURJPY", "USDCAD", "GBPCHF", "EURGBP"]
-        header = "REAL MARKET SIGNALS"
-    else:
-        pairs = ["USDMXN-OTC", "USDEGP-OTC", "USDBDT-OTC", "USDARS-OTC", "USDNGN-OTC", "USDPKR-OTC", "BTCUSD-OTC"]
-        header = "OTC FUTURE SIGNALS"
+    header = "REAL MARKET SIGNALS" if mode == "real" else "OTC FUTURE SIGNALS"
+    try:
+        pairs = await api_pair_names(mode == "otc", 8)
+    except Exception:
+        await p_msg.delete()
+        await update.message.reply_text(STB_API_ERROR)
+        return ConversationHandler.END
 
     pair_directions = {}
     for p in pairs:
@@ -2387,9 +2408,20 @@ def _split_msg(text: str, limit: int = 3800):
     return chunks
 
 
-QUICK_REAL = ["EURUSD", "GBPUSD", "USDJPY", "EURJPY", "AUDJPY", "EURGBP"]
-QUICK_OTC = ["EURUSD-OTC", "GBPUSD-OTC", "USDBDT-OTC", "USDMXN-OTC", "USDCOP-OTC", "USDDZD-OTC"]
 TOOL_TITLES = {"candles": "🎨 CANDLE COLORS", "backtest": "🧪 BACKTEST", "trend": "📉 TREND FILTER"}
+
+
+async def api_pair_names(otc: bool, limit: int = None):
+    """শুধু Pairs API থেকে খোলা পেয়ার (payout বেশি আগে)। API ফেল/খালি হলে error দেয়।"""
+    data = await asyncio.to_thread(fetch_pairs_api)
+    ok = [p for p in data if p["pair"].split("_")[0].isupper()]
+    items = _open_sorted(ok, otc)
+    if limit:
+        items = items[:limit]
+    names = [bot_pair(p) for p in items]
+    if not names:
+        raise ValueError("no open pairs")
+    return names
 
 
 async def _top_pairs(n_otc: int = 8, n_real: int = 4):
@@ -2404,7 +2436,7 @@ async def _top_pairs(n_otc: int = 8, n_real: int = 4):
             return otc, real
     except Exception as e:
         logging.warning("pairs API error: %s", e)
-    return [(p, None) for p in QUICK_OTC[:n_otc]], [(p, None) for p in QUICK_REAL[:n_real]]
+    return [], []
 
 
 def _pair_keyboard(tool: str, otc, real):
@@ -2585,6 +2617,9 @@ async def tool_pick_pair(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.answer()
     tool = feature_of(query.data)
     otc, real = await _top_pairs(8, 4)
+    if not otc and not real:
+        await context.bot.send_message(chat_id=update.effective_chat.id, text=STB_API_ERROR)
+        return
     await context.bot.send_message(
         chat_id=update.effective_chat.id,
         text=f"{TOOL_TITLES[tool]}\n\n📊 পেয়ার বেছে নিন (সর্বোচ্চ payout অনুযায়ী, লাইভ):",
@@ -2698,6 +2733,10 @@ async def recent_trend_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     pairs = [p for p, _ in otc] + [p for p, _ in real]
     if bd_now().weekday() in (5, 6):
         pairs = [p for p, _ in otc]
+    if not pairs:
+        await wait.delete()
+        await context.bot.send_message(chat_id=chat_id, text=STB_API_ERROR)
+        return
 
     async def one(p):
         try:
