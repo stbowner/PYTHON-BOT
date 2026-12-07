@@ -28,6 +28,25 @@ from telegram.ext import (
     ConversationHandler,
 )
 
+# --- "Query is too old" এরর ঠেকানো ---
+# বাটনে চাপার পর টেলিগ্রামের উত্তর দেওয়ার সময় (~১ মিনিট) পেরিয়ে গেলে query.answer() BadRequest দেয়।
+# আগে এতে পুরো হ্যান্ডলার থেমে যেত (সিগন্যাল/স্ক্রিনশট আসত না); এখন শুধু ওই এরর উপেক্ষা করে কাজ চলবে।
+from telegram import CallbackQuery as _CQ
+_orig_cq_answer = _CQ.answer
+
+
+async def _safe_cq_answer(self, *args, **kwargs):
+    try:
+        return await _orig_cq_answer(self, *args, **kwargs)
+    except BadRequest as e:
+        m = str(e).lower()
+        if "query is too old" in m or "query id is invalid" in m:
+            return None
+        raise
+
+
+_CQ.answer = _safe_cq_answer
+
 # টোকেন এবং সেটিংস
 # টোকেন ও API key কোডে না রেখে environment variable এ রাখুন:
 #   export BOT_TOKEN='...'   export CHART_API_KEY='...'
@@ -3009,6 +3028,10 @@ def main():
     app.add_handler(CallbackQueryHandler(news_cb, pattern='^news$'))
     app.add_handler(CallbackQueryHandler(news_filter_cb, pattern='^news_filter$'))
     app.add_handler(CallbackQueryHandler(handle_buttons))
+
+    async def _on_error(update, context):
+        logging.error("Unhandled error: %s", context.error, exc_info=context.error)
+    app.add_error_handler(_on_error)
 
     print("SWIFT AI Bot is Running with UTC+06:00 Offset & Full API Signals...")
     app.run_polling()
