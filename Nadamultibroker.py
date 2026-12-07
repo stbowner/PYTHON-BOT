@@ -1950,15 +1950,26 @@ async def real_live_signal(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"📈 **MATCH:** `{confidence}`\n\n"
             "Dm : @shakwat33s"
         )
-        await wait_msg.delete()
-        await context.bot.send_photo(
-            chat_id=update.effective_chat.id,
-            photo=chart_buf,
-            caption=caption,
-            parse_mode=constants.ParseMode.MARKDOWN
-        )
-    except Exception as e:
-        await wait_msg.delete()
+        try:
+            await wait_msg.delete()
+        except Exception:
+            pass
+        try:
+            await context.bot.send_photo(
+                chat_id=update.effective_chat.id,
+                photo=chart_buf,
+                caption=caption,
+                parse_mode=constants.ParseMode.MARKDOWN
+            )
+        except Exception:
+            logging.exception("MARKET LIVE: ছবি পাঠানো ব্যর্থ — টেক্সটে পাঠানো হচ্ছে")
+            await context.bot.send_message(chat_id=update.effective_chat.id, text=caption, parse_mode=constants.ParseMode.MARKDOWN)
+    except Exception:
+        logging.exception("MARKET LIVE signal error")
+        try:
+            await wait_msg.delete()
+        except Exception:
+            pass
         await context.bot.send_message(chat_id=update.effective_chat.id, text=STB_API_ERROR, parse_mode=constants.ParseMode.MARKDOWN)
 
 
@@ -2923,7 +2934,11 @@ async def broker_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
     raise ApplicationHandlerStop
 
 
+BUILD_TAG = "market-live-photo-v3"
+
+
 def main():
+    print(f"✅ BUILD: {BUILD_TAG} (MARKET LIVE এ স্ক্রিনশট চালু)")
     if not TOKEN:
         raise SystemExit("BOT_TOKEN সেট করা নেই। আগে: export BOT_TOKEN='আপনার_টোকেন'")
     if not CHART_API_KEY:
